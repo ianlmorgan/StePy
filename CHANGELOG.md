@@ -1,3 +1,5 @@
+0.1.1
+*
 0.1.0
 * switched to new faster fitting method
 * updated how step regions are differentiated
