@@ -14,9 +14,11 @@ import matplotlib.pyplot as plt
 from stepy import FitSignal, step_model
 
 
-REPOSITORY_ROOT = Path(__file__).resolve().parents[1]
-INPUT_PATH = REPOSITORY_ROOT / "data" / "test_data.csv"
-OUTPUT_DIRECTORY = Path(__file__).resolve().parent / "test_data"
+CALIBRATION_DIRECTORY = Path(__file__).resolve().parent
+INPUT_PATH = (
+    CALIBRATION_DIRECTORY / "data" / "experimental" / "test_data.csv"
+)
+OUTPUT_DIRECTORY = CALIBRATION_DIRECTORY / "test_data"
 WINDOW_LENGTHS = (25, 50, 100, 200)
 
 

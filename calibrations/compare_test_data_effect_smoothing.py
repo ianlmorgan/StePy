@@ -13,10 +13,12 @@ import matplotlib.pyplot as plt
 from stepy import detect_steps
 
 
-REPOSITORY_ROOT = Path(__file__).resolve().parents[1]
-INPUT_PATH = REPOSITORY_ROOT / "data" / "test_data.csv"
+CALIBRATION_DIRECTORY = Path(__file__).resolve().parent
+INPUT_PATH = (
+    CALIBRATION_DIRECTORY / "data" / "experimental" / "test_data.csv"
+)
 OUTPUT_PATH = (
-    Path(__file__).resolve().parent
+    CALIBRATION_DIRECTORY
     / "test_data"
     / "effect_scores"
     / "smoothing_comparison.png"

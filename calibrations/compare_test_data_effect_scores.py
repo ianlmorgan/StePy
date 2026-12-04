@@ -21,9 +21,11 @@ from stepy import detect_steps
 from stepy.utils import contiguous_true_regions
 
 
-REPOSITORY_ROOT = Path(__file__).resolve().parents[1]
-INPUT_PATH = REPOSITORY_ROOT / "data" / "test_data.csv"
-OUTPUT_DIRECTORY = Path(__file__).resolve().parent / "test_data" / "effect_scores"
+CALIBRATION_DIRECTORY = Path(__file__).resolve().parent
+INPUT_PATH = (
+    CALIBRATION_DIRECTORY / "data" / "experimental" / "test_data.csv"
+)
+OUTPUT_DIRECTORY = CALIBRATION_DIRECTORY / "test_data" / "effect_scores"
 
 WINDOW_LENGTH = 100
 SMOOTH_SIGMA = 2.0

@@ -22,8 +22,14 @@ from stepy import FitSignal, global_step_model, step_model
 
 
 REPOSITORY_ROOT = Path(__file__).resolve().parents[1]
-INPUT_PATH = REPOSITORY_ROOT / "data" / "two_turn_staircase.csv"
-OUTPUT_DIRECTORY = Path(__file__).resolve().parent / "two_turn_staircase"
+CALIBRATION_DIRECTORY = Path(__file__).resolve().parent
+INPUT_PATH = (
+    CALIBRATION_DIRECTORY
+    / "data"
+    / "experimental"
+    / "two_turn_staircase.csv"
+)
+OUTPUT_DIRECTORY = CALIBRATION_DIRECTORY / "two_turn_staircase"
 
 SIGNAL_COLUMN = "y_deltaLk"
 WINDOW_LENGTH = 100

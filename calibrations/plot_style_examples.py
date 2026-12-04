@@ -17,8 +17,9 @@ from matplotlib.ticker import MultipleLocator
 from stepy import FitSignal, global_step_model, step_model
 
 
-REPOSITORY_ROOT = Path(__file__).resolve().parents[1]
-OUTPUT_DIRECTORY = Path(__file__).resolve().parent / "plot_style_examples"
+CALIBRATION_DIRECTORY = Path(__file__).resolve().parent
+EXPERIMENTAL_DATA_DIRECTORY = CALIBRATION_DIRECTORY / "data" / "experimental"
+OUTPUT_DIRECTORY = CALIBRATION_DIRECTORY / "plot_style_examples"
 
 BLUE = "#0072B2"
 VERMILLION = "#D55E00"
@@ -46,21 +47,21 @@ def main() -> None:
     OUTPUT_DIRECTORY.mkdir(parents=True, exist_ok=True)
 
     test_data = _load_analysis(
-        REPOSITORY_ROOT / "data" / "test_data.csv",
+        EXPERIMENTAL_DATA_DIRECTORY / "test_data.csv",
         time_column="tv",
         signal_column="y_lk",
         window_length=100,
         global_refinement=False,
     )
     staircase = _load_analysis(
-        REPOSITORY_ROOT / "data" / "two_turn_staircase.csv",
+        EXPERIMENTAL_DATA_DIRECTORY / "two_turn_staircase.csv",
         time_column="time_s",
         signal_column="y_deltaLk",
         window_length=100,
         global_refinement=True,
     )
     quick_rise = _load_analysis(
-        REPOSITORY_ROOT / "data" / "quick_rise_to_12_deltaLk.csv",
+        EXPERIMENTAL_DATA_DIRECTORY / "quick_rise_to_12_deltaLk.csv",
         time_column="time_s",
         signal_column="y_deltaLk",
         window_length=100,

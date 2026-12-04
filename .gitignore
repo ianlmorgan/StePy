@@ -43,8 +43,7 @@ htmlcov/
 .DS_Store
 Thumbs.db
 
-# Local experimental inputs and generated outputs
-/data/
+# Local generated outputs
 /models/
 /notebooks/
 /output/
