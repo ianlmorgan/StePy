@@ -1,5 +1,12 @@
-0.1.1
-*
+0.2.0 (unreleased)
+* separated detection, fitting, plotting, simulation, dataset, and utility modules
+* clarified regional fitting and global refinement
+* added reusable packaged simulation examples
+* consolidated packaging metadata in pyproject.toml
+* added a documented top-level API with `FitSignal` and a `fit_signal` alias
+* generalized detection results while preserving the t-test diagnostics
+* added explicit detection input and rolling-window validation
+
 0.1.0
 * switched to new faster fitting method
 * updated how step regions are differentiated

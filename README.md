@@ -1,19 +1,160 @@
 # StePy
 
-## Description
-This package contains Python implementations of step finding algorithms for single-molecule data analysis.
+StePy detects and fits state changes in noisy single-molecule trajectories. It
+was developed for topoisomerase-mediated DNA relaxation experiments, where
+individual enzymatic events can produce step-like changes in a measured signal.
+The same workflow can be useful for other trajectories with approximately
+stable states separated by resolvable transitions, including myosin stepping
+and related molecular-motor experiments.
+
+StePy supports both transitions that are effectively instantaneous at the
+experimental sampling rate and transitions that occur over a measurable time
+interval. Positive and negative signal changes can be fitted.
+
+## Analysis workflow
+
+StePy separates detection from fitting so each stage can be inspected:
+
+1. A rolling two-sample t-test compares adjacent windows and identifies
+   candidate transition regions.
+2. Regional fitting estimates the baseline, amplitude, center, and width of
+   each candidate transition independently.
+3. Optional global refinement uses the regional estimates to fit one
+   continuous additive-step model to the complete trajectory.
+
+A detection region is a window in which a change may occur; its size is not an
+estimate of the physical transition duration. The transition width comes from
+the fitted step model.
+
+Current features include:
+
+- Rolling t-test detection with automatic or user-specified thresholding
+- Linear, arctangent, error-function, and logistic step shapes through lmfit
+- Independent regional fits and optional global refinement
+- Instantaneous steps represented by a fixed width of zero
+- Reproducible NumPy-based trajectory simulation
+- Packaged example trajectories with known simulation ground truth
 
 ## Installation
-### Optional
-0. Install [anaconda](https://www.anaconda.com/) with Python version 3.6+ (but not 3.10).
-### Required
-1. From the terminal, navigate to directory you want to house the repository:
-    `cd /path/to/`
-2. Clone the remote repository from Github using Github Desktop or Git. If using Git, type the following into the terminal:
-    `git clone https://github.com/ianlmorgan/stepy.git`
-3. Navigate into the package directory and install the package:
-    `cd stepy`
-    `python setup.py install`
 
-### Development
-If you would like to help develop StepPy, send me a message. Contributions are welcome!
+StePy requires Python 3.10 or newer. From a clone of the repository, install
+the core package with:
+
+```console
+python -m pip install .
+```
+
+Matplotlib-based plotting is optional:
+
+```console
+python -m pip install ".[plot]"
+```
+
+For an editable development installation with the test, formatting, plotting,
+and notebook dependencies:
+
+```console
+python -m pip install --editable ".[dev]"
+```
+
+## Quick start
+
+The main `FitSignal` interface detects candidate changes during construction.
+Fitting is then performed explicitly so regional results can be reviewed before
+global refinement:
+
+```python
+from stepy import FitSignal, load_example_data
+
+time, trace = load_example_data("linear")
+
+analysis = FitSignal(time, trace, window_length=50)
+analysis.fit_regional()
+analysis.refine_global()
+
+print(analysis.results["step_sizes"])
+print(analysis.results["step_starts"])
+print(analysis.results["step_widths"])
+```
+
+The `results` dictionary provides fitted step sizes, transition centers,
+transition widths, and center-to-center dwell times. The underlying lmfit
+results remain available for inspecting parameter bounds, uncertainties,
+correlations, and residual statistics.
+
+The original lowercase `fit_signal` name remains available as a compatibility
+alias, but new code should use `FitSignal`.
+
+### Plotting
+
+Diagnostic and fit-only figures use the same publication-oriented style. The
+figure width and height are specified in inches, and linking-number tick
+spacing is opt-in so other single-molecule signals retain automatic scaling:
+
+```python
+fig, axes = analysis.plot(
+    figsize=(7.2, 4.5),
+    xlabel="Time (s)",
+    ylabel=r"Linking-number change, $\Delta Lk$",
+    y_tick_interval=2,
+)
+
+fig, axis = analysis.plot(
+    kind="fit",
+    figsize=(7.2, 3.2),
+    xlabel="Time (s)",
+    ylabel=r"Linking-number change, $\Delta Lk$",
+    y_tick_interval=2,
+)
+```
+
+Fitted datasets can also be drawn on one axis. Baseline subtraction is
+optional and is disabled unless an initial duration is supplied:
+
+```python
+from stepy.plotting import plot_fit_comparison
+
+fig, axis = plot_fit_comparison(
+    [analysis_a, analysis_b],
+    labels=["Condition A", "Condition B"],
+    figsize=(7.2, 3.4),
+    baseline_duration=0.5,
+    y_tick_interval=2,
+)
+```
+
+## Regional and global fitting
+
+Regional fitting treats each candidate transition independently. It is useful
+for inspecting individual events, isolating unsuccessful fits, and generating
+initial parameter estimates.
+
+Global refinement co-fits all accepted transitions against the finite samples
+in the complete trajectory. The current global model contains one initial
+baseline plus additive positive or negative steps. It is most appropriate when
+baseline drift is small or has been removed during preprocessing.
+
+## Tutorials and example data
+
+- [State-change detection and fitting tutorial](examples/tutorial.ipynb)
+- [Trajectory simulation tutorial](examples/simulation_tutorial.ipynb)
+
+The packaged examples can be loaded with `load_example_data`. Simulated
+examples also expose their noise-free trajectory and ground-truth step times,
+sizes, and widths through `load_simulation_example`.
+
+## Scope and interpretation
+
+StePy is intended for approximately stepwise trajectories. The rolling t-test
+detector assumes that adjacent windows provide meaningful local comparisons,
+so the window length and threshold should be selected in the context of the
+sampling interval, expected event duration, signal-to-noise ratio, and desired
+false-positive tolerance.
+
+Automatic detection and fit statistics should be reviewed alongside the raw
+trajectory, residuals, and an experiment-appropriate noise model. StePy does
+not replace instrument-specific preprocessing or biological validation.
+
+## Development
+
+Contributions, bug reports, and new detection methods are welcome.

@@ -127,5 +127,9 @@ cython_debug/
 models/
 .vscode/
 data/
+!src/stepy/data/
+!src/stepy/data/__init__.py
+!src/stepy/data/*.txt
+!src/stepy/data/*.npz
 output/
 simulations/
