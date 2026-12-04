@@ -54,3 +54,7 @@ Thumbs.db
 !/calibrations/**/
 !/calibrations/**/*.py
 !/calibrations/**/README.md
+
+# Benchmark results are reproducible local artifacts. Reviewed figures are
+# copied separately to docs/_static/benchmarks for the documentation site.
+/benchmarks/results/

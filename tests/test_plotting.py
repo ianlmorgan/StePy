@@ -77,6 +77,31 @@ def test_diagnostic_plot_accepts_size_and_linking_number_tick_interval():
     _assert_tick_interval(axes[1], 2)
 
 
+def test_diagnostic_plot_keeps_long_detection_label_inside_figure():
+    analysis = _analysis()
+    analysis.detection_result.metric_label = "Median/MAD effect"
+
+    figure, axes = plot_fit_signal(analysis, figsize=(6.0, 4.0))
+    figure.canvas.draw()
+
+    label_bounds = axes[0].yaxis.label.get_window_extent(figure.canvas.get_renderer())
+    assert label_bounds.x0 >= figure.bbox.x0
+    assert label_bounds.y1 <= figure.bbox.y1
+
+
+def test_median_guide_does_not_repeat_a_noisy_endpoint():
+    analysis = _analysis()
+    analysis.trace = np.array([10.0, 0.0, 0.0, 0.0, 2.0, 2.0, 2.0, 2.0, 2.0, 2.0])
+    analysis.window_length = 5
+
+    _, axes = plot_fit_signal(analysis)
+    guide = next(
+        line for line in axes[1].lines if line.get_label() == "Median-filtered guide"
+    )
+
+    assert guide.get_ydata()[0] == pytest.approx(0.0)
+
+
 def test_fit_signal_plot_routes_to_fit_only_view():
     figure, axis = _analysis().plot(
         kind="fit",

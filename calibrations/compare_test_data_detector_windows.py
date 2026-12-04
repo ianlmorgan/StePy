@@ -71,6 +71,7 @@ def _calculate_window(trace: np.ndarray, window_length: int) -> dict:
         trace,
         method="ttest",
         window_length=window_length,
+        threshold="otsu",
         equal_var=True,
     )
 

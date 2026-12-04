@@ -57,7 +57,5 @@ The `compare_test_data_*.py` scripts compare detector metrics, window sizes,
 thresholds, and optional smoothing on `test_data.csv`. Run them from the
 repository environment after installing StePy and its plotting dependencies.
 
-The broader seeded simulation benchmark is implemented in
-`benchmarks/benchmark_effect_detectors.py`. Its generated results are written
-to `calibrations/detector_benchmarks/`, while the reviewed documentation plots
-are stored separately under `docs/_static/benchmarks/`.
+Seeded simulation studies are kept separately under `benchmarks/`. See
+`benchmarks/README.md` for their purpose and output locations.

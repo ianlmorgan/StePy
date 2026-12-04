@@ -126,8 +126,23 @@ robust_analysis = FitSignal(
 
 Both effect detectors use a lower support threshold to define the full extent
 of a candidate region and the main threshold to decide whether it is retained.
+Qualified broad regions are split at sufficiently prominent metric valleys by
+default so nearby transitions can be represented individually. Set
+`split_regions=False` to preserve merged regions instead.
+
+Every detector uses a fixed threshold by default. Pass `threshold="otsu"` to
+request a conservative per-trace threshold that can raise, but never lower,
+the method's evidence floor: 1 for the effect scores and 5 for the t-test.
+The benchmarks found little change for effect detectors except in selected
+short-window, outlier-contaminated cases. Guarded Otsu can suppress false
+regions, but it may also miss gradual or closely spaced steps.
+
 The historical significance-based detector remains available explicitly with
-`method="ttest"`.
+`method="ttest"`. It uses a fixed `-log10(p)` threshold of 5 by default.
+Set `otsu_min_threshold=None` together with `threshold="otsu"` only when
+unguarded Otsu behavior is specifically required. See the
+[detector guide](https://morganil.github.io/StePy/detection_methods.html) for
+benchmark-based guidance.
 
 Detection metrics are not smoothed by default, preserving their direct effect
 size or p-value interpretation and temporal resolution. Optional Gaussian

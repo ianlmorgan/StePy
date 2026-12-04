@@ -58,9 +58,11 @@ class FitSignal:
     prominence, height : float, optional
         Retained for compatibility with the experimental API. The current
         region-selection algorithm uses ``threshold`` directly.
-    threshold : float, optional
+    threshold : float or {"otsu"}, optional
         Detection-metric threshold. Effect detectors default to ``1.0`` when
-        omitted; the t-test estimates its threshold automatically.
+        omitted, and the t-test defaults to a fixed ``5.0``. Pass ``"otsu"``
+        with any detector to use a per-trace estimate bounded below by the
+        method's ``otsu_min_threshold`` evidence floor.
     min_jump : float, optional
         Minimum signed rolling location difference required in a candidate
         region.

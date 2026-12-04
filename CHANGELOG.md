@@ -10,6 +10,12 @@
 * changed the default detector from the rolling t-test to mean effect size
 * made detection-metric smoothing optional and disabled it by default
 * added a GitHub Pages user guide, detector benchmarks, and API reference
+* added a minimum evidence floor for automatic Otsu t-test thresholding
+* made the fixed t-test threshold of 5 the default and guarded Otsu explicit
+* enabled opt-in guarded Otsu thresholding for every detector
+* enabled shared valley-based candidate-region splitting for all detectors
+* corrected median-guide boundary padding and diagnostic figure margins
+* updated the tutorial to compare detectors on an instantaneous step
 
 0.1.0
 * switched to new faster fitting method

@@ -82,6 +82,7 @@ def plot_fit_signal(
             2,
             sharex=True,
             figsize=figsize,
+            layout="constrained",
             gridspec_kw={"hspace": 0.08, "height_ratios": [1, 2.4]},
         )
         _plot_detection(analysis, axes[0])
@@ -365,13 +366,17 @@ def _plot_available_fit(
 
 
 def _display_median(trace, window_length: int):
-    """Return an odd-width median filter used only as a visual guide."""
+    """Return an odd-width median filter used only as a visual guide.
+
+    Reflecting measured values at the boundaries avoids allowing one noisy
+    endpoint to dominate the displayed guide through repeated padding.
+    """
     size = min(window_length, trace.size)
     if size % 2 == 0:
         size += 1
     if size > trace.size:
         size -= 2
-    return median_filter(trace, size=max(size, 1), mode="nearest")
+    return median_filter(trace, size=max(size, 1), mode="reflect")
 
 
 def _mark_transition(axis, center: float, width: float) -> None:

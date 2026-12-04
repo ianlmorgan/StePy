@@ -56,9 +56,7 @@ class DetectionResult:
     regions: np.ndarray
     method: str = "mean_effect"
     metric_label: str = "Detection metric"
-    changepoints: np.ndarray = field(
-        default_factory=lambda: np.empty(0, dtype=int)
-    )
+    changepoints: np.ndarray = field(default_factory=lambda: np.empty(0, dtype=int))
     diagnostics: Mapping[str, object] = field(default_factory=dict)
 
 
@@ -81,10 +79,11 @@ def detect_steps(
         default. ``"median_effect"`` is a robust median/MAD alternative.
     window_length : int, optional
         Number of samples in each rolling comparison window.
-    threshold : float, optional
+    threshold : float or {"otsu"}, optional
         Threshold for the detection metric. Effect detectors default to one
-        local noise unit. The t-test estimates a threshold with
-        :func:`otsu_threshold` when this is omitted.
+        local noise unit, and the t-test defaults to ``5.0`` on its
+        :math:`-\\log_{10}(p)` scale. Pass ``"otsu"`` with any detector to use
+        an adaptive estimate bounded below by ``otsu_min_threshold``.
     min_jump : float, optional
         Minimum signed rolling location difference required within a candidate
         region.
@@ -132,6 +131,9 @@ def detect_mean_effect_steps(
     noise_floor=None,
     smooth_sigma=0.0,
     min_samples=6,
+    split_regions=True,
+    valley_prominence=None,
+    otsu_min_threshold=1.0,
 ):
     """Detect changes using a rolling standardized mean difference.
 
@@ -145,8 +147,10 @@ def detect_mean_effect_steps(
         One-dimensional signal trajectory.
     window_length : int, optional
         Samples in each adjacent comparison window.
-    threshold : float, optional
-        Required absolute effect score. Defaults to ``1.0``.
+    threshold : float or {"otsu"}, optional
+        Required absolute effect score. Defaults to ``1.0``. Pass ``"otsu"``
+        to estimate a per-trace threshold bounded below by
+        ``otsu_min_threshold``.
     min_jump : float, optional
         Required signed mean difference within a candidate region.
     support_threshold : float, optional
@@ -160,6 +164,14 @@ def detect_mean_effect_steps(
         it.
     min_samples : int, optional
         Samples that must exceed both ``threshold`` and ``min_jump``.
+    split_regions : bool, optional
+        Split qualified broad regions at valleys in the detection metric.
+        Enabled by default; set to ``False`` to retain broad merged regions.
+    valley_prominence : float, optional
+        Required valley prominence when splitting. Defaults to ``threshold``.
+    otsu_min_threshold : float, optional
+        Evidence floor for guarded Otsu thresholding. Defaults to ``1.0``;
+        use ``None`` only to request unguarded Otsu.
 
     Returns
     -------
@@ -182,8 +194,11 @@ def detect_mean_effect_steps(
         noise_floor=noise_floor,
         smooth_sigma=smooth_sigma,
         min_samples=min_samples,
+        split_regions=split_regions,
+        valley_prominence=valley_prominence,
+        otsu_min_threshold=otsu_min_threshold,
         method="mean_effect",
-        metric_label=r"Absolute mean effect, $|d|$",
+        metric_label=r"Mean effect, $|d|$",
         difference_name="mean_difference",
         scale_name="pooled_standard_deviation",
     )
@@ -198,6 +213,9 @@ def detect_median_effect_steps(
     noise_floor=None,
     smooth_sigma=0.0,
     min_samples=6,
+    split_regions=True,
+    valley_prominence=None,
+    otsu_min_threshold=1.0,
 ):
     """Detect changes using a rolling median/MAD effect score.
 
@@ -225,8 +243,11 @@ def detect_median_effect_steps(
         noise_floor=noise_floor,
         smooth_sigma=smooth_sigma,
         min_samples=min_samples,
+        split_regions=split_regions,
+        valley_prominence=valley_prominence,
+        otsu_min_threshold=otsu_min_threshold,
         method="median_effect",
-        metric_label="Absolute median/MAD effect",
+        metric_label="Median/MAD effect",
         difference_name="median_difference",
         scale_name="pooled_scaled_mad",
     )
@@ -292,13 +313,16 @@ def select_effect_regions(
     support_threshold=0.5,
     min_jump=-np.inf,
     min_samples=6,
+    split_regions=True,
+    valley_prominence=None,
 ):
     """Select broad candidate regions from a standardized effect metric.
 
     ``support_threshold`` defines candidate boundaries, while ``threshold``
     determines whether a candidate contains a sustained effect. Separating
     these roles keeps a stronger qualification threshold from fragmenting one
-    broad transition into several narrow regions.
+    broad transition into several narrow regions. Optional valley splitting is
+    applied only after a broad region passes the qualification checks.
     """
     metric = np.asarray(metric)
     differences = np.asarray(differences)
@@ -316,6 +340,13 @@ def select_effect_regions(
         raise ValueError("support_threshold must not exceed threshold")
     min_jump = _non_nan_scalar(min_jump, "min_jump")
     min_samples = _positive_integer(min_samples, "min_samples")
+    split_regions = _boolean_scalar(split_regions, "split_regions")
+    if valley_prominence is None:
+        valley_prominence = threshold
+    valley_prominence = _nonnegative_scalar(
+        valley_prominence,
+        "valley_prominence",
+    )
 
     minimum_region_length = max(
         min_samples,
@@ -333,23 +364,32 @@ def select_effect_regions(
         if (strong_effect & jump_allowed).sum() < min_samples:
             continue
         selected.append((start, stop))
-    return np.asarray(selected, dtype=int).reshape(-1, 2)
+    regions = np.asarray(selected, dtype=int).reshape(-1, 2)
+    if not split_regions:
+        return regions
+    return _split_regions_at_valleys(metric, regions, valley_prominence)
 
 
 def detect_ttest_steps(
     trace,
     window_length=100,
-    threshold=None,
+    threshold=5.0,
     min_jump=-np.inf,
     smooth_sigma=0.0,
+    split_regions=True,
+    valley_prominence=None,
+    otsu_min_threshold=5.0,
     **kwargs,
 ):
     """Detect steps from a rolling two-sample t-test.
 
     The p-values are converted to a negative log10 metric before region
     selection. Optional Gaussian smoothing can be requested with
-    ``smooth_sigma``. Broad significant regions are split at valleys in the
-    metric so neighboring transitions can be fitted separately.
+    ``smooth_sigma``. The default threshold is a fixed ``5.0``. Pass
+    ``threshold="otsu"`` to estimate a separate threshold for each trace and
+    bound it below by ``otsu_min_threshold`` so a noise-only metric is not
+    automatically forced into event and non-event classes. With Otsu selected,
+    set ``otsu_min_threshold=None`` to recover unguarded thresholding.
     """
     smooth_sigma = _nonnegative_scalar(
         smooth_sigma,
@@ -357,7 +397,18 @@ def detect_ttest_steps(
         finite=True,
     )
     min_jump = _non_nan_scalar(min_jump, "min_jump")
-    if threshold is not None:
+    if otsu_min_threshold is not None:
+        otsu_min_threshold = _nonnegative_scalar(
+            otsu_min_threshold,
+            "otsu_min_threshold",
+            finite=True,
+        )
+    use_otsu = isinstance(threshold, str)
+    if use_otsu and threshold != "otsu":
+        raise ValueError("threshold must be numeric, None, or 'otsu'")
+    if threshold is None:
+        threshold = 5.0
+    elif not use_otsu:
         threshold = _non_nan_scalar(threshold, "threshold")
 
     score, pvalue, differences = rolling_ttest(
@@ -368,14 +419,20 @@ def detect_ttest_steps(
     if smooth_sigma > 0:
         metric = gaussian_filter1d(metric, smooth_sigma)
 
-    if threshold is None:
-        threshold = otsu_threshold(metric)
+    raw_otsu_threshold = None
+    if use_otsu:
+        raw_otsu_threshold = float(otsu_threshold(metric))
+        threshold = raw_otsu_threshold
+        if otsu_min_threshold is not None:
+            threshold = max(threshold, otsu_min_threshold)
     regions = select_ttest_regions(
         metric,
         differences,
         window_length=window_length,
         threshold=threshold,
         min_jump=min_jump,
+        split_regions=split_regions,
+        valley_prominence=valley_prominence,
     )
     changepoints = _region_changepoints(metric, regions)
     return DetectionResult(
@@ -387,9 +444,7 @@ def detect_ttest_steps(
         regions=regions,
         method="ttest",
         metric_label=(
-            r"Smoothed $-\log_{10}(p)$"
-            if smooth_sigma > 0
-            else r"$-\log_{10}(p)$"
+            r"Smoothed $-\log_{10}(p)$" if smooth_sigma > 0 else r"$-\log_{10}(p)$"
         ),
         changepoints=changepoints,
         diagnostics={
@@ -397,6 +452,12 @@ def detect_ttest_steps(
             "pvalue": pvalue,
             "mean_difference": differences,
             "smooth_sigma": smooth_sigma,
+            "otsu_threshold": raw_otsu_threshold,
+            "otsu_min_threshold": otsu_min_threshold,
+            "split_regions": split_regions,
+            "valley_prominence": (
+                threshold if valley_prominence is None else valley_prominence
+            ),
         },
     )
 
@@ -407,6 +468,8 @@ def select_ttest_regions(
     window_length,
     threshold,
     min_jump=-np.inf,
+    split_regions=True,
+    valley_prominence=None,
 ):
     """Convert a rolling t-test metric into candidate fit regions.
 
@@ -422,6 +485,12 @@ def select_ttest_regions(
         Required detection-metric threshold.
     min_jump : float, optional
         Required positive mean difference.
+    split_regions : bool, optional
+        Split qualified broad regions at valleys in the detection metric.
+    valley_prominence : float, optional
+        Required valley prominence when splitting. Defaults to ``threshold``.
+        Positive infinity disables splitting while preserving qualified broad
+        regions.
 
     Returns
     -------
@@ -437,6 +506,13 @@ def select_ttest_regions(
     _validate_window_length(window_length, metric.size)
     threshold = _non_nan_scalar(threshold, "threshold")
     min_jump = _non_nan_scalar(min_jump, "min_jump")
+    split_regions = _boolean_scalar(split_regions, "split_regions")
+    if valley_prominence is None:
+        valley_prominence = threshold
+    valley_prominence = _nonnegative_scalar(
+        valley_prominence,
+        "valley_prominence",
+    )
 
     broad_regions = contiguous_true_regions(metric > 1)
     selected = []
@@ -450,17 +526,29 @@ def select_ttest_regions(
         if (differences[region_slice] > min_jump).sum() <= 5:
             continue
 
-        # Local minima divide a broad significant region into separate steps.
+        selected.append((start, stop))
+
+    regions = np.asarray(selected, dtype=int).reshape(-1, 2)
+    if not split_regions:
+        return regions
+    return _split_regions_at_valleys(metric, regions, valley_prominence)
+
+
+def _split_regions_at_valleys(metric, regions, prominence):
+    """Split qualified regions at local minima of sufficient prominence."""
+    split_regions = []
+    for start, stop in regions:
+        region_slice = slice(start, stop)
         valleys, _ = find_peaks(
             -metric[region_slice],
-            prominence=threshold,
+            prominence=prominence,
         )
-        boundaries = np.concatenate(([0], valleys, [region_length])) + start
-        selected.extend(
-            (boundaries[i], boundaries[i + 1])
-            for i in range(boundaries.size - 1)
+        boundaries = np.concatenate(([0], valleys, [stop - start])) + start
+        split_regions.extend(
+            (boundaries[index], boundaries[index + 1])
+            for index in range(boundaries.size - 1)
         )
-    return np.asarray(selected, dtype=int).reshape(-1, 2)
+    return np.asarray(split_regions, dtype=int).reshape(-1, 2)
 
 
 def _effect_detection_result(
@@ -475,21 +563,15 @@ def _effect_detection_result(
     noise_floor,
     smooth_sigma,
     min_samples,
+    split_regions,
+    valley_prominence,
+    otsu_min_threshold,
     method,
     metric_label,
     difference_name,
     scale_name,
 ):
     """Build a :class:`DetectionResult` for either effect detector."""
-    if threshold is None:
-        threshold = 1.0
-    threshold = _nonnegative_scalar(threshold, "threshold")
-    if support_threshold is None:
-        support_threshold = min(0.5, threshold)
-    support_threshold = _nonnegative_scalar(
-        support_threshold,
-        "support_threshold",
-    )
     min_jump = _non_nan_scalar(min_jump, "min_jump")
     smooth_sigma = _nonnegative_scalar(
         smooth_sigma,
@@ -501,6 +583,18 @@ def _effect_detection_result(
     metric = np.abs(score)
     if smooth_sigma > 0:
         metric = gaussian_filter1d(metric, smooth_sigma)
+
+    threshold, raw_otsu_threshold = _resolve_effect_threshold(
+        metric,
+        threshold,
+        otsu_min_threshold,
+    )
+    if support_threshold is None:
+        support_threshold = min(0.5, threshold)
+    support_threshold = _nonnegative_scalar(
+        support_threshold,
+        "support_threshold",
+    )
     regions = select_effect_regions(
         metric,
         differences,
@@ -509,6 +603,8 @@ def _effect_detection_result(
         support_threshold=support_threshold,
         min_jump=min_jump,
         min_samples=min_samples,
+        split_regions=split_regions,
+        valley_prominence=valley_prominence,
     )
     changepoints = _region_changepoints(metric, regions)
     return DetectionResult(
@@ -528,8 +624,38 @@ def _effect_detection_result(
             "support_threshold": support_threshold,
             "noise_floor": noise_floor,
             "smooth_sigma": smooth_sigma,
+            "otsu_threshold": raw_otsu_threshold,
+            "otsu_min_threshold": otsu_min_threshold,
+            "split_regions": split_regions,
+            "valley_prominence": (
+                threshold if valley_prominence is None else valley_prominence
+            ),
         },
     )
+
+
+def _resolve_effect_threshold(metric, threshold, otsu_min_threshold):
+    """Resolve a fixed or guarded-Otsu effect-score threshold."""
+    if otsu_min_threshold is not None:
+        otsu_min_threshold = _nonnegative_scalar(
+            otsu_min_threshold,
+            "otsu_min_threshold",
+            finite=True,
+        )
+
+    use_otsu = isinstance(threshold, str)
+    if use_otsu and threshold != "otsu":
+        raise ValueError("threshold must be numeric, None, or 'otsu'")
+    if not use_otsu:
+        if threshold is None:
+            threshold = 1.0
+        return _nonnegative_scalar(threshold, "threshold"), None
+
+    raw_otsu_threshold = float(otsu_threshold(metric))
+    threshold = raw_otsu_threshold
+    if otsu_min_threshold is not None:
+        threshold = max(threshold, otsu_min_threshold)
+    return threshold, raw_otsu_threshold
 
 
 def rolling_ttest(trace, window_length=100, **kwargs):
@@ -650,6 +776,13 @@ def _positive_integer(value, name):
     if value < 1:
         raise ValueError(f"{name} must be positive")
     return value
+
+
+def _boolean_scalar(value, name):
+    """Return a Python bool after rejecting ambiguous flag values."""
+    if not isinstance(value, (bool, np.bool_)):
+        raise ValueError(f"{name} must be a boolean")
+    return bool(value)
 
 
 def _region_changepoints(metric, regions):

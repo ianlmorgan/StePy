@@ -2,7 +2,9 @@
 
 Trajectories are generated from fixed parameters and seeds, scored one at a
 time, and immediately discarded. Only aggregate statistics, one composite
-example plot, and one threshold-sweep plot are written to disk.
+example plot, and two threshold-sweep plots are written to disk. Valley
+splitting is enabled consistently for every detector so that the comparison
+isolates the score and threshold rather than the region-processing policy.
 """
 
 from __future__ import annotations
@@ -29,7 +31,7 @@ from stepy.simulation import simulate_trace
 
 
 REPOSITORY_ROOT = Path(__file__).resolve().parents[1]
-OUTPUT_DIRECTORY = REPOSITORY_ROOT / "calibrations" / "detector_benchmarks"
+OUTPUT_DIRECTORY = REPOSITORY_ROOT / "benchmarks" / "results" / "detector_thresholds"
 EXAMPLE_PLOT = OUTPUT_DIRECTORY / "simulation_examples.png"
 EFFECT_SWEEP_PLOT = OUTPUT_DIRECTORY / "effect_threshold_sweeps.png"
 TTEST_SWEEP_PLOT = OUTPUT_DIRECTORY / "ttest_threshold_sweeps.png"
@@ -41,6 +43,8 @@ BOOTSTRAP_SAMPLES = 1_000
 WINDOW_LENGTH = 100
 MATCH_TOLERANCE_S = 0.5
 BASE_SEED = 1729
+SPLIT_REGIONS = True
+OTSU_MIN_THRESHOLD = 5.0
 
 METHOD_COLORS = {
     "mean_effect": "#0072B2",
@@ -48,7 +52,7 @@ METHOD_COLORS = {
     "ttest": "#D55E00",
 }
 EFFECT_THRESHOLDS = (0.5, 0.75, 1.0, 1.25, 1.5, 2.0)
-TTEST_THRESHOLDS = ("auto", 1.0, 2.0, 3.0, 5.0, 10.0, 20.0)
+TTEST_THRESHOLDS = ("guarded_otsu", 1.0, 2.0, 3.0, 5.0, 10.0, 20.0)
 
 
 @dataclass(frozen=True)
@@ -323,6 +327,7 @@ def _evaluate_effect_method(
             window_length=WINDOW_LENGTH,
             threshold=threshold,
             support_threshold=min(0.5, threshold),
+            split_regions=SPLIT_REGIONS,
         )
         runtime_ms = scoring_ms + 1000 * (perf_counter() - selection_start)
         _record_result(
@@ -349,8 +354,8 @@ def _evaluate_ttest(simulation, scenario_name, aggregates) -> None:
 
     for threshold_label in TTEST_THRESHOLDS:
         threshold = (
-            otsu_threshold(metric)
-            if threshold_label == "auto"
+            max(float(otsu_threshold(metric)), OTSU_MIN_THRESHOLD)
+            if threshold_label == "guarded_otsu"
             else threshold_label
         )
         selection_start = perf_counter()
@@ -359,6 +364,7 @@ def _evaluate_ttest(simulation, scenario_name, aggregates) -> None:
             differences,
             window_length=WINDOW_LENGTH,
             threshold=threshold,
+            split_regions=SPLIT_REGIONS,
         )
         runtime_ms = scoring_ms + 1000 * (perf_counter() - selection_start)
         _record_result(
@@ -446,6 +452,7 @@ def _summarize(aggregates, replicates) -> list[dict]:
                 "method": method,
                 "threshold": threshold_label,
                 "mean_applied_threshold": np.mean(aggregate.thresholds),
+                "valley_splitting_enabled": int(SPLIT_REGIONS),
                 "replicates": replicates,
                 "precision": precision,
                 "precision_ci_low": precision_low,
@@ -591,7 +598,7 @@ def _plot_effect_sweeps(rows: list[dict]) -> None:
     )
     figure.suptitle(
         "Comparable mean/SD and median/MAD effect thresholds\n"
-        "Cell values are estimates; 95% confidence intervals are in the CSV",
+        "Valley splitting enabled; 95% confidence intervals are in the CSV",
         fontsize=11,
     )
     figure.savefig(EFFECT_SWEEP_PLOT, dpi=140, bbox_inches="tight")
@@ -599,8 +606,10 @@ def _plot_effect_sweeps(rows: list[dict]) -> None:
 
 
 def _plot_ttest_sweeps(rows: list[dict]) -> None:
-    """Plot fixed t-test thresholds separately from automatic Otsu results."""
-    fixed_thresholds = [str(value) for value in TTEST_THRESHOLDS if value != "auto"]
+    """Plot fixed t-test thresholds separately from guarded Otsu results."""
+    fixed_thresholds = [
+        str(value) for value in TTEST_THRESHOLDS if value != "guarded_otsu"
+    ]
     fixed_recall = _metric_matrix(rows, "ttest", fixed_thresholds, "recall")
     fixed_false_positives = _metric_matrix(
         rows,
@@ -608,17 +617,15 @@ def _plot_ttest_sweeps(rows: list[dict]) -> None:
         fixed_thresholds,
         "false_positives_per_trace",
     )
-    auto_recall = _metric_matrix(rows, "ttest", ["auto"], "recall")
+    auto_recall = _metric_matrix(rows, "ttest", ["guarded_otsu"], "recall")
     auto_false_positives = _metric_matrix(
         rows,
         "ttest",
-        ["auto"],
+        ["guarded_otsu"],
         "false_positives_per_trace",
     )
     maximum_false_positives = np.nanmax(
-        np.concatenate(
-            (fixed_false_positives.ravel(), auto_false_positives.ravel())
-        )
+        np.concatenate((fixed_false_positives.ravel(), auto_false_positives.ravel()))
     )
 
     figure, axes = plt.subplots(
@@ -640,8 +647,8 @@ def _plot_ttest_sweeps(rows: list[dict]) -> None:
     _draw_heatmap(
         axes[0, 1],
         auto_recall,
-        ["Otsu"],
-        title="Automatic",
+        ["Guarded\nOtsu"],
+        title="Automatic + floor",
         color_map="Blues",
         minimum=0,
         maximum=1,
@@ -659,8 +666,8 @@ def _plot_ttest_sweeps(rows: list[dict]) -> None:
     _draw_heatmap(
         axes[1, 1],
         auto_false_positives,
-        ["Otsu"],
-        title="Automatic",
+        ["Guarded\nOtsu"],
+        title="Automatic + floor",
         color_map="Reds",
         minimum=0,
         maximum=maximum_false_positives,
@@ -680,8 +687,8 @@ def _plot_ttest_sweeps(rows: list[dict]) -> None:
         label="False positives per trace",
     )
     figure.suptitle(
-        "T-test thresholds with automatic Otsu shown separately\n"
-        "Cell values are estimates; 95% confidence intervals are in the CSV",
+        "T-test thresholds with guarded Otsu shown separately\n"
+        "Valley splitting enabled; 95% confidence intervals are in the CSV",
         fontsize=11,
     )
     figure.savefig(TTEST_SWEEP_PLOT, dpi=140, bbox_inches="tight")

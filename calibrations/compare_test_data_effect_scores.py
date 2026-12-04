@@ -59,6 +59,7 @@ def main() -> None:
         trace,
         method="ttest",
         window_length=WINDOW_LENGTH,
+        threshold="otsu",
         equal_var=True,
     )
 
