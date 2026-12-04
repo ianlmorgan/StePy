@@ -50,17 +50,20 @@ class FitSignal:
     ----------
     time, trace : array_like
         One-dimensional coordinate and signal arrays of equal length.
-    method : {"ttest"}, optional
+    method : {"mean_effect", "median_effect", "ttest"}, optional
         Detection method passed to :func:`stepy.detection.detect_steps`.
+        The default ``"mean_effect"`` reports changes in local noise units.
     window_length : int, optional
         Samples in each rolling comparison window.
     prominence, height : float, optional
         Retained for compatibility with the experimental API. The current
         region-selection algorithm uses ``threshold`` directly.
     threshold : float, optional
-        Detection-metric threshold. When omitted it is estimated automatically.
+        Detection-metric threshold. Effect detectors default to ``1.0`` when
+        omitted; the t-test estimates its threshold automatically.
     min_jump : float, optional
-        Minimum positive rolling mean difference required in a candidate region.
+        Minimum signed rolling location difference required in a candidate
+        region.
     **kwargs
         Additional arguments passed to the selected detector.
     """
@@ -69,7 +72,7 @@ class FitSignal:
         self,
         time,
         trace,
-        method="ttest",
+        method="mean_effect",
         window_length=100,
         prominence=3,
         height=5,
@@ -88,7 +91,6 @@ class FitSignal:
             window_length=window_length,
             threshold=threshold,
             min_jump=min_jump,
-            equal_var=True,
             **kwargs,
         )
         self.detection_result = detection

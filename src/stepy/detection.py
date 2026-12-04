@@ -23,13 +23,13 @@ class DetectionResult:
     Attributes
     ----------
     score : numpy.ndarray
-        Detector score at each sample. For the t-test detector this is the
-        t-statistic.
+        Signed detector score at each sample. Effect detectors report a
+        standardized location difference; the t-test reports its statistic.
     pvalue : numpy.ndarray or None
         Detector p-value at each sample, when defined by the method.
     differences : numpy.ndarray or None
-        Forward-window mean minus backward-window mean, when defined by the
-        method.
+        Unstandardized forward-window minus backward-window location
+        difference, when defined by the method.
     metric : numpy.ndarray
         Method-specific metric used to select or display candidate changes.
     threshold : float or None
@@ -41,8 +41,8 @@ class DetectionResult:
     metric_label : str
         Human-readable label suitable for plotting ``metric``.
     changepoints : numpy.ndarray
-        Representative candidate indexes. For the t-test detector these are
-        the metric maxima within the selected regions.
+        Representative candidate indexes chosen as the metric maxima within
+        the selected regions.
     diagnostics : mapping
         Additional method-specific diagnostic values. Existing t-test fields
         remain directly accessible for backward compatibility.
@@ -54,7 +54,7 @@ class DetectionResult:
     metric: np.ndarray
     threshold: float | None
     regions: np.ndarray
-    method: str = "ttest"
+    method: str = "mean_effect"
     metric_label: str = "Detection metric"
     changepoints: np.ndarray = field(
         default_factory=lambda: np.empty(0, dtype=int)
@@ -64,7 +64,7 @@ class DetectionResult:
 
 def detect_steps(
     trace,
-    method="ttest",
+    method="mean_effect",
     window_length=100,
     threshold=None,
     min_jump=-np.inf,
@@ -76,16 +76,17 @@ def detect_steps(
     ----------
     trace : array_like
         One-dimensional signal trajectory.
-    method : {"ttest"}, optional
-        Detection algorithm. This dispatcher is the extension point for future
-        changepoint methods.
+    method : {"mean_effect", "median_effect", "ttest"}, optional
+        Detection algorithm. ``"mean_effect"`` uses Cohen's d and is the
+        default. ``"median_effect"`` is a robust median/MAD alternative.
     window_length : int, optional
         Number of samples in each rolling comparison window.
     threshold : float, optional
-        Threshold for the smoothed detection metric. When omitted, it is
-        estimated with :func:`otsu_threshold`.
+        Threshold for the detection metric. Effect detectors default to one
+        local noise unit. The t-test estimates a threshold with
+        :func:`otsu_threshold` when this is omitted.
     min_jump : float, optional
-        Minimum positive rolling mean difference required within a candidate
+        Minimum signed rolling location difference required within a candidate
         region.
     **kwargs
         Additional keyword arguments passed to the selected detector.
@@ -95,6 +96,22 @@ def detect_steps(
     DetectionResult
         Diagnostic arrays, selected threshold, and candidate regions.
     """
+    if method == "mean_effect":
+        return detect_mean_effect_steps(
+            trace,
+            window_length=window_length,
+            threshold=threshold,
+            min_jump=min_jump,
+            **kwargs,
+        )
+    if method == "median_effect":
+        return detect_median_effect_steps(
+            trace,
+            window_length=window_length,
+            threshold=threshold,
+            min_jump=min_jump,
+            **kwargs,
+        )
     if method == "ttest":
         return detect_ttest_steps(
             trace,
@@ -106,21 +123,239 @@ def detect_steps(
     raise ValueError(f"Unsupported detection method: {method!r}")
 
 
+def detect_mean_effect_steps(
+    trace,
+    window_length=100,
+    threshold=None,
+    min_jump=-np.inf,
+    support_threshold=None,
+    noise_floor=None,
+    smooth_sigma=0.0,
+    min_samples=6,
+):
+    """Detect changes using a rolling standardized mean difference.
+
+    Adjacent windows are compared with Cohen's d: their signed mean
+    difference divided by their pooled standard deviation. Candidate strength
+    is therefore expressed in local noise units rather than as a p-value.
+
+    Parameters
+    ----------
+    trace : array_like
+        One-dimensional signal trajectory.
+    window_length : int, optional
+        Samples in each adjacent comparison window.
+    threshold : float, optional
+        Required absolute effect score. Defaults to ``1.0``.
+    min_jump : float, optional
+        Required signed mean difference within a candidate region.
+    support_threshold : float, optional
+        Lower effect score used to define the full candidate extent. Defaults
+        to ``min(0.5, threshold)``.
+    noise_floor : float, optional
+        Lower bound for the pooled standard deviation in signal units.
+    smooth_sigma : float, optional
+        Gaussian smoothing width applied to the absolute effect score.
+        Smoothing is disabled by default; provide a positive value to enable
+        it.
+    min_samples : int, optional
+        Samples that must exceed both ``threshold`` and ``min_jump``.
+
+    Returns
+    -------
+    DetectionResult
+        Effect scores, candidate regions, and mean/scale diagnostics.
+    """
+    score, differences, scale = rolling_mean_effect(
+        trace,
+        window_length=window_length,
+        noise_floor=noise_floor,
+    )
+    return _effect_detection_result(
+        score=score,
+        differences=differences,
+        scale=scale,
+        window_length=window_length,
+        threshold=threshold,
+        min_jump=min_jump,
+        support_threshold=support_threshold,
+        noise_floor=noise_floor,
+        smooth_sigma=smooth_sigma,
+        min_samples=min_samples,
+        method="mean_effect",
+        metric_label=r"Absolute mean effect, $|d|$",
+        difference_name="mean_difference",
+        scale_name="pooled_standard_deviation",
+    )
+
+
+def detect_median_effect_steps(
+    trace,
+    window_length=100,
+    threshold=None,
+    min_jump=-np.inf,
+    support_threshold=None,
+    noise_floor=None,
+    smooth_sigma=0.0,
+    min_samples=6,
+):
+    """Detect changes using a rolling median/MAD effect score.
+
+    The signed difference between adjacent window medians is divided by a
+    pooled, normally scaled median absolute deviation. This reduces the
+    influence of isolated extreme measurements compared with mean/SD scoring.
+    The result is an effect score, not a formal hypothesis test.
+
+    Parameters are equivalent to :func:`detect_mean_effect_steps`, except
+    ``noise_floor`` bounds the pooled scaled MAD.
+    """
+    score, differences, scale = rolling_median_effect(
+        trace,
+        window_length=window_length,
+        noise_floor=noise_floor,
+    )
+    return _effect_detection_result(
+        score=score,
+        differences=differences,
+        scale=scale,
+        window_length=window_length,
+        threshold=threshold,
+        min_jump=min_jump,
+        support_threshold=support_threshold,
+        noise_floor=noise_floor,
+        smooth_sigma=smooth_sigma,
+        min_samples=min_samples,
+        method="median_effect",
+        metric_label="Absolute median/MAD effect",
+        difference_name="median_difference",
+        scale_name="pooled_scaled_mad",
+    )
+
+
+def rolling_mean_effect(trace, window_length=100, noise_floor=None):
+    """Calculate rolling signed Cohen's d for adjacent signal windows.
+
+    Returns
+    -------
+    score, differences, scale : tuple of numpy.ndarray
+        Signed standardized mean differences, unscaled mean differences, and
+        pooled standard deviations at every sample.
+    """
+    trace, forward, backward = _rolling_adjacent_windows(trace, window_length)
+    forward_mean = np.mean(forward, axis=0)
+    backward_mean = np.mean(backward, axis=0)
+    differences = forward_mean - backward_mean
+
+    forward_variance = np.var(forward, axis=0, ddof=1)
+    backward_variance = np.var(backward, axis=0, ddof=1)
+    scale = np.sqrt((forward_variance + backward_variance) / 2)
+    score = _standardize_effect(differences, scale, trace, noise_floor)
+    return score, differences, scale
+
+
+def rolling_median_effect(trace, window_length=100, noise_floor=None):
+    """Calculate a rolling signed median/MAD effect score.
+
+    Each MAD is multiplied by ``1.4826`` so that it estimates standard
+    deviation for normally distributed noise. The returned scale is the root
+    mean square of the forward and backward scaled MAD values.
+
+    Returns
+    -------
+    score, differences, scale : tuple of numpy.ndarray
+        Signed standardized median differences, unscaled median differences,
+        and pooled scaled MAD values at every sample.
+    """
+    trace, forward, backward = _rolling_adjacent_windows(trace, window_length)
+    forward_median = np.median(forward, axis=0)
+    backward_median = np.median(backward, axis=0)
+    differences = forward_median - backward_median
+
+    forward_mad = 1.4826 * np.median(
+        np.abs(forward - forward_median),
+        axis=0,
+    )
+    backward_mad = 1.4826 * np.median(
+        np.abs(backward - backward_median),
+        axis=0,
+    )
+    scale = np.sqrt((forward_mad**2 + backward_mad**2) / 2)
+    score = _standardize_effect(differences, scale, trace, noise_floor)
+    return score, differences, scale
+
+
+def select_effect_regions(
+    metric,
+    differences,
+    window_length,
+    threshold=1.0,
+    support_threshold=0.5,
+    min_jump=-np.inf,
+    min_samples=6,
+):
+    """Select broad candidate regions from a standardized effect metric.
+
+    ``support_threshold`` defines candidate boundaries, while ``threshold``
+    determines whether a candidate contains a sustained effect. Separating
+    these roles keeps a stronger qualification threshold from fragmenting one
+    broad transition into several narrow regions.
+    """
+    metric = np.asarray(metric)
+    differences = np.asarray(differences)
+    if metric.ndim != 1 or differences.ndim != 1:
+        raise ValueError("metric and differences must be one-dimensional")
+    if metric.size != differences.size:
+        raise ValueError("metric and differences must have the same length")
+    window_length = _validate_window_length(window_length, metric.size)
+    threshold = _nonnegative_scalar(threshold, "threshold")
+    support_threshold = _nonnegative_scalar(
+        support_threshold,
+        "support_threshold",
+    )
+    if support_threshold > threshold:
+        raise ValueError("support_threshold must not exceed threshold")
+    min_jump = _non_nan_scalar(min_jump, "min_jump")
+    min_samples = _positive_integer(min_samples, "min_samples")
+
+    minimum_region_length = max(
+        min_samples,
+        int(np.ceil(window_length / 2)),
+    )
+    selected = []
+    for start, stop in contiguous_true_regions(metric > support_threshold):
+        if stop - start < minimum_region_length:
+            continue
+        region_slice = slice(start, stop)
+        strong_effect = metric[region_slice] > threshold
+        if strong_effect.sum() < min_samples:
+            continue
+        jump_allowed = differences[region_slice] > min_jump
+        if (strong_effect & jump_allowed).sum() < min_samples:
+            continue
+        selected.append((start, stop))
+    return np.asarray(selected, dtype=int).reshape(-1, 2)
+
+
 def detect_ttest_steps(
     trace,
     window_length=100,
     threshold=None,
     min_jump=-np.inf,
-    smooth_sigma=10,
+    smooth_sigma=0.0,
     **kwargs,
 ):
     """Detect steps from a rolling two-sample t-test.
 
-    The p-values are converted to a negative log10 metric and smoothed before
-    region selection. Broad significant regions are split at valleys in that
+    The p-values are converted to a negative log10 metric before region
+    selection. Optional Gaussian smoothing can be requested with
+    ``smooth_sigma``. Broad significant regions are split at valleys in the
     metric so neighboring transitions can be fitted separately.
     """
-    smooth_sigma = _positive_scalar(smooth_sigma, "smooth_sigma")
+    smooth_sigma = _nonnegative_scalar(
+        smooth_sigma,
+        "smooth_sigma",
+        finite=True,
+    )
     min_jump = _non_nan_scalar(min_jump, "min_jump")
     if threshold is not None:
         threshold = _non_nan_scalar(threshold, "threshold")
@@ -130,7 +365,8 @@ def detect_ttest_steps(
     )
     with np.errstate(divide="ignore", invalid="ignore"):
         metric = -np.log10(pvalue)
-    metric = gaussian_filter1d(metric, smooth_sigma)
+    if smooth_sigma > 0:
+        metric = gaussian_filter1d(metric, smooth_sigma)
 
     if threshold is None:
         threshold = otsu_threshold(metric)
@@ -150,12 +386,17 @@ def detect_ttest_steps(
         threshold=threshold,
         regions=regions,
         method="ttest",
-        metric_label=r"Smoothed $-\log_{10}(p)$",
+        metric_label=(
+            r"Smoothed $-\log_{10}(p)$"
+            if smooth_sigma > 0
+            else r"$-\log_{10}(p)$"
+        ),
         changepoints=changepoints,
         diagnostics={
             "t_statistic": score,
             "pvalue": pvalue,
             "mean_difference": differences,
+            "smooth_sigma": smooth_sigma,
         },
     )
 
@@ -222,6 +463,75 @@ def select_ttest_regions(
     return np.asarray(selected, dtype=int).reshape(-1, 2)
 
 
+def _effect_detection_result(
+    *,
+    score,
+    differences,
+    scale,
+    window_length,
+    threshold,
+    min_jump,
+    support_threshold,
+    noise_floor,
+    smooth_sigma,
+    min_samples,
+    method,
+    metric_label,
+    difference_name,
+    scale_name,
+):
+    """Build a :class:`DetectionResult` for either effect detector."""
+    if threshold is None:
+        threshold = 1.0
+    threshold = _nonnegative_scalar(threshold, "threshold")
+    if support_threshold is None:
+        support_threshold = min(0.5, threshold)
+    support_threshold = _nonnegative_scalar(
+        support_threshold,
+        "support_threshold",
+    )
+    min_jump = _non_nan_scalar(min_jump, "min_jump")
+    smooth_sigma = _nonnegative_scalar(
+        smooth_sigma,
+        "smooth_sigma",
+        finite=True,
+    )
+    min_samples = _positive_integer(min_samples, "min_samples")
+
+    metric = np.abs(score)
+    if smooth_sigma > 0:
+        metric = gaussian_filter1d(metric, smooth_sigma)
+    regions = select_effect_regions(
+        metric,
+        differences,
+        window_length=window_length,
+        threshold=threshold,
+        support_threshold=support_threshold,
+        min_jump=min_jump,
+        min_samples=min_samples,
+    )
+    changepoints = _region_changepoints(metric, regions)
+    return DetectionResult(
+        score=score,
+        pvalue=None,
+        differences=differences,
+        metric=metric,
+        threshold=threshold,
+        regions=regions,
+        method=method,
+        metric_label=metric_label,
+        changepoints=changepoints,
+        diagnostics={
+            "effect_score": score,
+            difference_name: differences,
+            scale_name: scale,
+            "support_threshold": support_threshold,
+            "noise_floor": noise_floor,
+            "smooth_sigma": smooth_sigma,
+        },
+    )
+
+
 def rolling_ttest(trace, window_length=100, **kwargs):
     """Calculate a rolling two-sample t-test along a trajectory.
 
@@ -244,17 +554,40 @@ def rolling_ttest(trace, window_length=100, **kwargs):
         T-statistics, two-sided p-values, and forward-minus-backward window
         means for every sample.
     """
+    _, forward, backward = _rolling_adjacent_windows(trace, window_length)
+    differences = np.mean(forward, axis=0) - np.mean(backward, axis=0)
+    tscore, pvalue = ttest_ind(forward, backward, **kwargs)
+    return tscore, pvalue, differences
+
+
+def _rolling_adjacent_windows(trace, window_length):
+    """Return validated trace and reflected adjacent rolling windows."""
     trace = _validate_detection_trace(trace)
     window_length = _validate_window_length(window_length, trace.size)
     padded = np.pad(trace, window_length, "reflect")
     windows = np.lib.stride_tricks.sliding_window_view(
-        padded, window_length
+        padded,
+        window_length,
     )[:-1]
     forward = windows[window_length:].T
     backward = windows[:-window_length].T
-    differences = np.mean(forward, axis=0) - np.mean(backward, axis=0)
-    tscore, pvalue = ttest_ind(forward, backward, **kwargs)
-    return tscore, pvalue, differences
+    return trace, forward, backward
+
+
+def _standardize_effect(differences, scale, trace, noise_floor):
+    """Standardize a location difference without division by zero."""
+    numerical_floor = np.finfo(float).eps * max(
+        1.0,
+        float(np.max(np.abs(trace))),
+    )
+    if noise_floor is not None:
+        noise_floor = _nonnegative_scalar(
+            noise_floor,
+            "noise_floor",
+            finite=True,
+        )
+        numerical_floor = max(numerical_floor, noise_floor)
+    return differences / np.maximum(scale, numerical_floor)
 
 
 def _validate_detection_trace(trace):
@@ -297,11 +630,25 @@ def _non_nan_scalar(value, name):
     return value
 
 
-def _positive_scalar(value, name):
-    """Return a finite positive numeric scalar."""
+def _nonnegative_scalar(value, name, finite=False):
+    """Return a nonnegative numeric scalar with optional finiteness."""
     value = _non_nan_scalar(value, name)
-    if not np.isfinite(value) or value <= 0:
-        raise ValueError(f"{name} must be positive and finite")
+    if value < 0 or (finite and not np.isfinite(value)):
+        qualifier = "finite and nonnegative" if finite else "nonnegative"
+        raise ValueError(f"{name} must be {qualifier}")
+    return value
+
+
+def _positive_integer(value, name):
+    """Return a positive integer while rejecting booleans."""
+    if isinstance(value, (bool, np.bool_)) or not isinstance(
+        value,
+        (int, np.integer),
+    ):
+        raise ValueError(f"{name} must be an integer")
+    value = int(value)
+    if value < 1:
+        raise ValueError(f"{name} must be positive")
     return value
 
 

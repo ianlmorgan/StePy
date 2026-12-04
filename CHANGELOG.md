@@ -6,6 +6,10 @@
 * added a documented top-level API with `FitSignal` and a `fit_signal` alias
 * generalized detection results while preserving the t-test diagnostics
 * added explicit detection input and rolling-window validation
+* added mean/SD and robust median/MAD effect-size detectors
+* changed the default detector from the rolling t-test to mean effect size
+* made detection-metric smoothing optional and disabled it by default
+* added a GitHub Pages user guide, detector benchmarks, and API reference
 
 0.1.0
 * switched to new faster fitting method

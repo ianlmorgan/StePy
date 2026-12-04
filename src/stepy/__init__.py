@@ -17,8 +17,12 @@ from .datasets import (
 )
 from .detection import (
     DetectionResult,
+    detect_mean_effect_steps,
+    detect_median_effect_steps,
     detect_steps,
     detect_ttest_steps,
+    rolling_mean_effect,
+    rolling_median_effect,
     rolling_ttest,
 )
 from .fitting import (
@@ -53,6 +57,8 @@ __all__ = [
     "__version__",
     "available_example_data",
     "available_simulation_examples",
+    "detect_mean_effect_steps",
+    "detect_median_effect_steps",
     "detect_steps",
     "detect_ttest_steps",
     "fit_regions",
@@ -61,6 +67,8 @@ __all__ = [
     "load_example_data",
     "load_simulation_example",
     "refine_global_fit",
+    "rolling_mean_effect",
+    "rolling_median_effect",
     "rolling_ttest",
     "simulate_exponential_steps",
     "simulate_trace",

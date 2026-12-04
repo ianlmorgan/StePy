@@ -1,9 +1,126 @@
-"""Tests for rolling t-test detection and candidate-region selection."""
+"""Tests for rolling effect and t-test step detection."""
 
 import numpy as np
 import pytest
 
-from stepy.detection import detect_steps, rolling_ttest, select_ttest_regions
+from stepy.detection import (
+    detect_steps,
+    rolling_mean_effect,
+    rolling_median_effect,
+    rolling_ttest,
+    select_effect_regions,
+    select_ttest_regions,
+)
+
+
+def test_mean_effect_is_the_default_detector():
+    generator = np.random.default_rng(3)
+    trace = generator.normal(0.0, 0.05, 200)
+    trace[100:] += 2.0
+
+    result = detect_steps(
+        trace,
+        window_length=20,
+        threshold=1.0,
+    )
+
+    assert result.method == "mean_effect"
+    assert result.pvalue is None
+    assert result.metric_label == r"Absolute mean effect, $|d|$"
+    np.testing.assert_allclose(result.metric, np.abs(result.score))
+    assert len(result.regions) == 1
+    assert abs(result.changepoints[0] - 100) <= 2
+
+
+def test_rolling_effect_scores_identify_a_known_positive_step():
+    generator = np.random.default_rng(4)
+    trace = generator.normal(0.0, 0.05, 200)
+    trace[100:] += 2.0
+
+    mean_score, mean_difference, mean_scale = rolling_mean_effect(
+        trace,
+        window_length=20,
+    )
+    median_score, median_difference, median_scale = rolling_median_effect(
+        trace,
+        window_length=20,
+    )
+
+    assert mean_score.shape == trace.shape
+    assert median_score.shape == trace.shape
+    assert mean_difference[100] > 1.8
+    assert median_difference[100] > 1.8
+    assert mean_score[100] > 20
+    assert median_score[100] > 20
+    assert np.all(mean_scale >= 0)
+    assert np.all(median_scale >= 0)
+
+
+def test_median_effect_ignores_an_isolated_outlier_on_a_constant_trace():
+    trace = np.zeros(101)
+    trace[50] = 100.0
+
+    mean_score, _, _ = rolling_mean_effect(trace, window_length=20)
+    median_score, _, _ = rolling_median_effect(trace, window_length=20)
+
+    assert np.max(np.abs(mean_score)) > 0
+    np.testing.assert_array_equal(median_score, np.zeros_like(median_score))
+
+
+def test_effect_scores_remain_finite_when_local_scale_is_zero():
+    trace = np.ones(50)
+
+    mean_score, _, _ = rolling_mean_effect(trace, window_length=10)
+    median_score, _, _ = rolling_median_effect(trace, window_length=10)
+
+    assert np.all(np.isfinite(mean_score))
+    assert np.all(np.isfinite(median_score))
+    np.testing.assert_array_equal(mean_score, np.zeros_like(mean_score))
+    np.testing.assert_array_equal(median_score, np.zeros_like(median_score))
+
+
+def test_effect_region_extent_uses_the_lower_support_threshold():
+    metric = np.zeros(30)
+    metric[5:25] = 0.75
+    metric[9:13] = 2.0
+    metric[17:21] = 2.0
+    differences = np.ones(30)
+
+    regions = select_effect_regions(
+        metric,
+        differences,
+        window_length=10,
+        threshold=1.0,
+        support_threshold=0.5,
+        min_samples=6,
+    )
+
+    np.testing.assert_array_equal(regions, [[5, 25]])
+
+
+def test_min_jump_can_reject_a_negative_effect():
+    generator = np.random.default_rng(6)
+    trace = generator.normal(0.0, 0.05, 200)
+    trace[100:] -= 2.0
+
+    unrestricted = detect_steps(
+        trace,
+        method="median_effect",
+        window_length=20,
+        threshold=3.0,
+        smooth_sigma=0,
+    )
+    positive_only = detect_steps(
+        trace,
+        method="median_effect",
+        window_length=20,
+        threshold=3.0,
+        min_jump=0,
+        smooth_sigma=0,
+    )
+
+    assert len(unrestricted.regions) == 1
+    assert len(positive_only.regions) == 0
 
 
 def test_rolling_ttest_identifies_a_known_positive_step():
@@ -46,6 +163,26 @@ def test_ttest_detection_reports_method_neutral_metadata():
     assert result.diagnostics["mean_difference"] is result.differences
     for changepoint, (start, stop) in zip(result.changepoints, result.regions):
         assert start <= changepoint < stop
+
+
+def test_ttest_metric_is_unsmoothed_by_default():
+    generator = np.random.default_rng(7)
+    trace = generator.normal(0.0, 0.05, 200)
+    trace[100:] += 2.0
+
+    result = detect_steps(
+        trace,
+        method="ttest",
+        window_length=20,
+        threshold=2.0,
+        equal_var=True,
+    )
+
+    with np.errstate(divide="ignore"):
+        expected = -np.log10(result.pvalue)
+    np.testing.assert_allclose(result.metric, expected)
+    assert result.metric_label == r"$-\log_{10}(p)$"
+    assert result.diagnostics["smooth_sigma"] == 0
 
 
 def test_select_ttest_regions_returns_half_open_candidate_ranges():
@@ -104,10 +241,35 @@ def test_rolling_ttest_validates_trace_and_window(
     [
         {"threshold": np.nan},
         {"min_jump": np.nan},
-        {"smooth_sigma": 0},
+        {"smooth_sigma": -1},
     ],
 )
 def test_ttest_detection_validates_scalar_controls(arguments):
     with pytest.raises(ValueError):
-        detect_steps(np.arange(10.0), window_length=3, **arguments)
+        detect_steps(
+            np.arange(10.0),
+            method="ttest",
+            window_length=3,
+            **arguments,
+        )
+
+
+@pytest.mark.parametrize(
+    "arguments",
+    [
+        {"threshold": -1},
+        {"threshold": 1, "support_threshold": 2},
+        {"noise_floor": -1},
+        {"smooth_sigma": -1},
+        {"min_samples": 0},
+    ],
+)
+def test_effect_detection_validates_scalar_controls(arguments):
+    with pytest.raises(ValueError):
+        detect_steps(
+            np.arange(10.0),
+            method="mean_effect",
+            window_length=3,
+            **arguments,
+        )
 

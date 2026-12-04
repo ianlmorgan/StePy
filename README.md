@@ -15,8 +15,8 @@ interval. Positive and negative signal changes can be fitted.
 
 StePy separates detection from fitting so each stage can be inspected:
 
-1. A rolling two-sample t-test compares adjacent windows and identifies
-   candidate transition regions.
+1. Adjacent rolling windows are compared with a standardized effect score to
+   identify candidate transition regions.
 2. Regional fitting estimates the baseline, amplitude, center, and width of
    each candidate transition independently.
 3. Optional global refinement uses the regional estimates to fit one
@@ -28,7 +28,9 @@ the fitted step model.
 
 Current features include:
 
-- Rolling t-test detection with automatic or user-specified thresholding
+- Rolling mean/SD effect detection using Cohen's d
+- Robust rolling median/MAD effect detection
+- Optional rolling t-test detection with automatic thresholding
 - Linear, arctangent, error-function, and logistic step shapes through lmfit
 - Independent regional fits and optional global refinement
 - Instantaneous steps represented by a fixed width of zero
@@ -57,6 +59,12 @@ and notebook dependencies:
 python -m pip install --editable ".[dev]"
 ```
 
+## Documentation
+
+The [StePy documentation](https://ianlmorgan.github.io/StePy/) includes the
+analysis workflow, detector-selection guidance, visual simulation benchmarks,
+and the public API reference.
+
 ## Quick start
 
 The main `FitSignal` interface detects candidate changes during construction.
@@ -84,6 +92,55 @@ correlations, and residual statistics.
 
 The original lowercase `fit_signal` name remains available as a compatibility
 alias, but new code should use `FitSignal`.
+
+### Detection methods
+
+The default `mean_effect` detector reports the difference between adjacent
+window means in units of their pooled standard deviation (Cohen's d). An effect
+threshold of 1 therefore represents a mean change of approximately one local
+noise standard deviation:
+
+```python
+analysis = FitSignal(
+    time,
+    trace,
+    method="mean_effect",
+    window_length=100,
+    threshold=1.0,
+)
+```
+
+For trajectories containing spikes or heavy-tailed noise, `median_effect`
+uses window medians and pooled scaled MAD instead:
+
+```python
+robust_analysis = FitSignal(
+    time,
+    trace,
+    method="median_effect",
+    window_length=100,
+    threshold=1.0,
+    noise_floor=0.1,
+)
+```
+
+Both effect detectors use a lower support threshold to define the full extent
+of a candidate region and the main threshold to decide whether it is retained.
+The historical significance-based detector remains available explicitly with
+`method="ttest"`.
+
+Detection metrics are not smoothed by default, preserving their direct effect
+size or p-value interpretation and temporal resolution. Optional Gaussian
+smoothing can be requested in sample units when a trajectory requires it:
+
+```python
+smoothed = FitSignal(
+    time,
+    trace,
+    method="mean_effect",
+    smooth_sigma=2.0,
+)
+```
 
 ### Plotting
 
@@ -145,11 +202,13 @@ sizes, and widths through `load_simulation_example`.
 
 ## Scope and interpretation
 
-StePy is intended for approximately stepwise trajectories. The rolling t-test
-detector assumes that adjacent windows provide meaningful local comparisons,
-so the window length and threshold should be selected in the context of the
-sampling interval, expected event duration, signal-to-noise ratio, and desired
-false-positive tolerance.
+StePy is intended for approximately stepwise trajectories. Its rolling
+detectors assume that adjacent windows provide meaningful local comparisons,
+so the method, window length, threshold, and optional noise floor should be
+selected in the context of the sampling interval, expected event duration,
+signal-to-noise ratio, and desired false-positive tolerance. Effect thresholds
+describe change magnitude but do not represent a fixed false-positive
+probability.
 
 Automatic detection and fit statistics should be reviewed alongside the raw
 trajectory, residuals, and an experiment-appropriate noise model. StePy does

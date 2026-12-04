@@ -22,11 +22,12 @@ def test_fit_signal_exposes_detection_results():
     analysis = _analysis_without_detected_regions()
 
     assert analysis.score.shape == analysis.trace.shape
-    assert analysis.pvalue.shape == analysis.trace.shape
+    assert analysis.pvalue is None
     assert analysis.detection_metric.shape == analysis.trace.shape
     assert analysis.nlp.shape == analysis.trace.shape
     assert analysis.regions.shape == (0, 2)
     assert analysis.changepoints.shape == (0,)
+    assert analysis.detection_result.method == "mean_effect"
 
 
 def test_global_refinement_requires_a_regional_fit():
